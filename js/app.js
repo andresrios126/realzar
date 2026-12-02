@@ -22,7 +22,7 @@ const state = {
   info: null,        // datos del vídeo
   src: null,         // canvas con la imagen o el fotograma de vista previa
   time: 0,
-  settings: { scale: 'x2', ai: true, denoise: 0.5, adjust: { ...DEFAULT_ADJUST }, interpolate: false },
+  settings: { scale: 'x2', ai: true, denoise: 0.5, adjust: { ...DEFAULT_ADJUST }, interpolate: false, keepAudio: true },
   baseKey: '', base: null, perFrame: 0,
   busy: false,
   resultUrl: null,
@@ -67,6 +67,7 @@ function setMode(mode) {
   $('runBtn').textContent = mode === 'video' ? 'Mejorar vídeo' : 'Guardar imagen mejorada';
   $('testBtn').hidden = mode !== 'video';
   $('fpsCard').hidden = mode !== 'video';
+  $('audioCard').hidden = mode !== 'video';
   $('timeRow').hidden = mode !== 'video';
   if (!SCALE_KEYS[mode].includes(state.settings.scale)) state.settings.scale = 'x2';
   resetFile();
@@ -242,6 +243,9 @@ $('resetAdj').onclick = () => {
 $('fpsToggle').checked = state.settings.interpolate;
 $('fpsToggle').onchange = () => { state.settings.interpolate = $('fpsToggle').checked; saveSettings(); updateEstimate(); };
 
+$('audioToggle').checked = state.settings.keepAudio !== false;
+$('audioToggle').onchange = () => { state.settings.keepAudio = $('audioToggle').checked; saveSettings(); };
+
 // ---------- Vista previa ----------
 function setPreviewBusy(text) {
   $('previewBusy').hidden = !text;
@@ -354,7 +358,7 @@ async function runVideo(test) {
       $('progText').textContent = `${Math.round(p.progress * 100)}% · fotograma ${p.frames}/${p.total} · ${p.fps.toFixed(2)} fps · quedan ${fmtTime(p.eta)}`;
     }, abortCtl.signal);
     showResult(r.blob, 'video', `${r.plan.outW}×${r.plan.outH} · ${(r.blob.size / 1e6).toFixed(1)} MB · ${fmtTime(r.seconds)}`
-      + (r.lostAudio ? ' · sin audio (no compatible)' : ''));
+      + (!r.keepAudio ? ' · sin audio' : r.lostAudio ? ' · sin audio (no compatible)' : ''));
   } catch (e) {
     if (e.name !== 'AbortError') showError(e);
     $('editor').hidden = false;

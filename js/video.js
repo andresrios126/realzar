@@ -43,6 +43,7 @@ export async function processVideo(file, settings, onProgress, signal) {
   const plan = makePlan(info.width, info.height, settings, 'video');
   const proc = new FrameProcessor(plan);
   const interpolate = !!settings.interpolate;
+  const keepAudio = settings.keepAudio !== false;
 
   const output = new Output({
     format: new Mp4OutputFormat({ fastStart: 'in-memory' }),
@@ -107,14 +108,14 @@ export async function processVideo(file, settings, onProgress, signal) {
         return res;
       },
     },
-    audio: { codec: 'aac' },
+    audio: keepAudio ? { codec: 'aac' } : { discard: true },
   });
 
   if (!conversion.isValid) {
     const r = conversion.discardedTracks.map((d) => d.track.type + ': ' + d.reason).join(', ');
     throw new Error('No se puede convertir este vídeo en este dispositivo (' + r + ').');
   }
-  const lostAudio = conversion.discardedTracks.some((d) => d.track.type === 'audio');
+  const lostAudio = keepAudio && conversion.discardedTracks.some((d) => d.track.type === 'audio');
 
   const abort = () => conversion.cancel();
   signal?.addEventListener('abort', abort, { once: true });
@@ -126,5 +127,5 @@ export async function processVideo(file, settings, onProgress, signal) {
   if (signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
 
   const blob = new Blob([output.target.buffer], { type: 'video/mp4' });
-  return { blob, plan, frames, lostAudio, seconds: (performance.now() - t0) / 1000 };
+  return { blob, plan, frames, lostAudio, keepAudio, seconds: (performance.now() - t0) / 1000 };
 }
