@@ -64,7 +64,7 @@ function setMode(mode) {
   for (const b of $('modeTabs').querySelectorAll('button')) b.setAttribute('aria-selected', String(b.dataset.mode === mode));
   $('file').accept = mode === 'video' ? 'video/*' : 'image/*';
   $('pickLabel').textContent = mode === 'video' ? 'Elegir vídeo' : 'Elegir imagen';
-  $('runBtn').textContent = mode === 'video' ? 'Mejorar vídeo' : 'Guardar imagen mejorada';
+  $('runBtn').textContent = runLabel();
   $('testBtn').hidden = mode !== 'video';
   $('fpsCard').hidden = mode !== 'video';
   $('audioCard').hidden = mode !== 'video';
@@ -259,9 +259,32 @@ $('audioToggle').checked = state.settings.keepAudio !== false;
 $('audioToggle').onchange = () => { state.settings.keepAudio = $('audioToggle').checked; saveSettings(); };
 
 // ---------- Vista previa ----------
-function setPreviewBusy(text) {
+function runLabel() {
+  return state.mode === 'video' ? 'Mejorar vídeo' : 'Guardar imagen mejorada';
+}
+
+function setPreviewBusy(text, frac) {
   $('previewBusy').hidden = !text;
+  const hasFrac = typeof frac === 'number';
+  $('previewBar').hidden = !hasFrac;
+  if (hasFrac) $('previewBar').firstElementChild.style.width = (frac * 100).toFixed(1) + '%';
   if (text) $('previewBusyText').textContent = text;
+  // El botón también muestra el estado (la vista previa puede quedar fuera de pantalla).
+  const btn = $('runBtn');
+  btn.disabled = !!text;
+  btn.textContent = text ? (hasFrac ? `Procesando… ${Math.round(frac * 100)}%` : 'Procesando…') : runLabel();
+  if (state.mode === 'video') $('testBtn').disabled = !!text;
+}
+
+/** Devuelve un callback de progreso que muestra % y tiempo restante. */
+function progressReporter(label) {
+  const t0 = performance.now();
+  return (f) => {
+    const el = (performance.now() - t0) / 1000;
+    let txt = `${label} ${Math.round(f * 100)}%`;
+    if (f > 0.04 && f < 1 && el > 1.5) txt += ` · quedan ${fmtTime((el / f) * (1 - f))}`;
+    setPreviewBusy(txt, f);
+  };
 }
 
 let previewRunning = false, previewDirty = false;
@@ -290,11 +313,11 @@ async function runPreview() {
         state.proc = proc;
         // Primera ejecución en GPU incluye compilación: se mide la segunda si es rápida.
         const t0 = performance.now();
-        await proc.base(state.src);
+        await proc.base(state.src, undefined, plan.ai ? progressReporter('Mejorando con IA…') : undefined);
         state.perFrame = (performance.now() - t0) / 1000;
         if (plan.ai && state.mode === 'video' && state.perFrame < 8) {
           const t1 = performance.now();
-          await proc.base(state.src);
+          await proc.base(state.src, undefined, progressReporter('Midiendo velocidad…'));
           state.perFrame = (performance.now() - t1) / 1000;
         }
         state.base = proc.out;

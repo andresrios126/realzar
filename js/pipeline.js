@@ -88,13 +88,13 @@ export class FrameProcessor {
   }
 
   /** IA + cambio de tamaño, sin ajustes de color. */
-  async base(source, signal) {
+  async base(source, signal, onProgress) {
     const p = this.plan;
     let src = source;
     if (p.ai) {
       this.aiInCtx.drawImage(source, 0, 0, p.aiW, p.aiH);
       const img = this.aiInCtx.getImageData(0, 0, p.aiW, p.aiH);
-      const up = await upscale4x(img, { denoise: p.denoise, signal });
+      const up = await upscale4x(img, { denoise: p.denoise, signal, onProgress });
       this.aiOutCtx.putImageData(up, 0, 0);
       src = this.aiOut;
     }

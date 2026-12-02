@@ -107,10 +107,10 @@ const yieldToUI = () => new Promise((r) => setTimeout(r, 0));
 /**
  * Escala x4 con IA.
  * @param {ImageData} img imagen de entrada
- * @param {{denoise:number, signal?:AbortSignal}} opts denoise 0..1
+ * @param {{denoise:number, signal?:AbortSignal, onProgress?:(f:number)=>void}} opts denoise 0..1
  * @returns {Promise<ImageData>} imagen 4 veces más grande
  */
-export async function upscale4x(img, { denoise = 0.5, signal } = {}) {
+export async function upscale4x(img, { denoise = 0.5, signal, onProgress } = {}) {
   const session = await loadModel();
   const { width: w, height: h, data: src } = img;
   const W = w * AI_SCALE, H = h * AI_SCALE;
@@ -120,11 +120,15 @@ export async function upscale4x(img, { denoise = 0.5, signal } = {}) {
   if (w * h <= WHOLE_MAX_PIXELS) {
     const res = await runModel(session, extractTile(src, w, h, 0, 0, w, h), w, h, denoise);
     writeTile(dst, W, res, W, H, 0, 0, 0, 0, W, H);
+    onProgress?.(1);
     return out;
   }
 
   const size = TILE + 2 * PAD;
   const RS = size * AI_SCALE;
+  const total = Math.ceil(w / TILE) * Math.ceil(h / TILE);
+  let done = 0;
+  onProgress?.(0);
   for (let ty = 0; ty < h; ty += TILE) {
     for (let tx = 0; tx < w; tx += TILE) {
       if (signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
@@ -133,6 +137,7 @@ export async function upscale4x(img, { denoise = 0.5, signal } = {}) {
       const res = await runModel(session, tile, size, size, denoise);
       writeTile(dst, W, res, RS, RS, PAD * AI_SCALE, PAD * AI_SCALE,
         tx * AI_SCALE, ty * AI_SCALE, cw * AI_SCALE, ch * AI_SCALE);
+      onProgress?.(++done / total);
       await yieldToUI();
     }
   }

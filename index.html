@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
   <title>Realzar</title>
   <meta name="description" content="Mejora vídeos e imágenes con IA en tu propio dispositivo.">
   <meta name="theme-color" content="#0e0f13">
@@ -56,7 +56,10 @@
             <span class="tag tag-l">Antes</span>
             <span class="tag tag-r">Después</span>
           </div>
-          <div class="busy" id="previewBusy" hidden><span class="spinner"></span><span id="previewBusyText">Generando vista previa…</span></div>
+          <div class="busy" id="previewBusy" hidden>
+            <div class="busy-row"><span class="spinner"></span><span id="previewBusyText">Generando vista previa…</span></div>
+            <div class="bar busy-bar" id="previewBar" hidden><div></div></div>
+          </div>
         </div>
         <div class="compare-tools">
           <button class="ghost small-btn" id="zoomBtn">Zoom 1×</button>

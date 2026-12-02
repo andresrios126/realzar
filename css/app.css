@@ -20,13 +20,17 @@
   }
 }
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; overflow-x: hidden; }
+html, body { max-width: 100%; }
 body {
   margin: 0; background: var(--bg); color: var(--text);
   font: 16px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
   padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
   -webkit-tap-highlight-color: transparent;
+  overflow-x: hidden;
+  touch-action: manipulation; /* sin zoom por doble toque */
 }
+main, .card, .compare-wrap { min-width: 0; max-width: 100%; }
 main { max-width: 640px; margin: 0 auto; padding: 0 16px 32px; }
 .top {
   display: flex; align-items: center; justify-content: space-between;
@@ -90,10 +94,12 @@ button:disabled { opacity: .45; }
 .tag { position: absolute; top: 8px; font-size: 12px; line-height: 1; padding: 5px 8px; border-radius: 99px; background: rgba(0,0,0,.55); color: #fff; pointer-events: none; }
 .tag-l { left: 8px; } .tag-r { right: 8px; }
 .busy {
-  position: absolute; inset: 0; display: flex; gap: 10px; align-items: center; justify-content: center;
+  position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center;
   background: rgba(0,0,0,.5); color: #fff; font-size: 14px;
 }
-.spinner { width: 20px; height: 20px; border-radius: 50%; border: 3px solid rgba(255,255,255,.3); border-top-color: #fff; animation: spin 0.8s linear infinite; }
+.busy-row { display: flex; gap: 10px; align-items: center; padding: 0 16px; text-align: center; font-variant-numeric: tabular-nums; }
+.busy-bar { width: 70%; margin: 0; background: rgba(255,255,255,.25); }
+.spinner { flex: none;  width: 20px; height: 20px; border-radius: 50%; border: 3px solid rgba(255,255,255,.3); border-top-color: #fff; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .compare-tools { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
 .row-range { display: flex; align-items: center; gap: 10px; }
