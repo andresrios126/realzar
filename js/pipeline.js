@@ -3,8 +3,10 @@
 import { upscale4x, AI_SCALE } from './engine.js';
 import { applyAdjust } from './filters.js';
 
-// Límite de Safari en iPhone para un canvas: ~16,7 millones de píxeles.
-const MAX_CANVAS_PIXELS = 16_000_000;
+// Safari en iPhone limita cada canvas a ~16,7 MP y TODOS juntos a ~384 MB.
+// Con varios canvases del tamaño de la salida vivos a la vez, 8,3 MP (4K) es
+// el máximo seguro.
+export const MAX_CANVAS_PIXELS = 8_300_000;
 const VIDEO_MAX_LONG = 3840, VIDEO_MAX_SHORT = 2160;
 
 export const SCALES = {
@@ -48,10 +50,15 @@ export function makePlan(sw, sh, { scale = 'x2', ai = true, denoise = 0.5, adjus
   return { sw, sh, outW, outH, ai, aiW, aiH, denoise, adjust, limited };
 }
 
+export function freeCanvas(c) {
+  if (c) { c.width = 0; c.height = 0; }
+}
+
 function canvas2d(w, h) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   const g = c.getContext('2d', { willReadFrequently: true });
+  if (!g) throw new Error('No hay memoria suficiente para esta resolución. Prueba con una más baja.');
   g.imageSmoothingEnabled = true;
   g.imageSmoothingQuality = 'high';
   return [c, g];
@@ -73,6 +80,11 @@ export class FrameProcessor {
     await this.base(source, signal);
     applyAdjust(this.out, this.plan.adjust);
     return this.out;
+  }
+
+  /** Libera la memoria de los canvases (Safari no lo hace solo a tiempo). */
+  dispose() {
+    for (const c of [this.out, this.aiIn, this.aiOut]) freeCanvas(c);
   }
 
   /** IA + cambio de tamaño, sin ajustes de color. */

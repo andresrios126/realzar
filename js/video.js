@@ -4,7 +4,7 @@ import {
   Input, BlobSource, ALL_FORMATS, Output, Mp4OutputFormat, BufferTarget,
   Conversion, VideoSample, VideoSampleSink, QUALITY_HIGH, QUALITY_VERY_HIGH,
 } from '../lib/mediabunny.min.mjs';
-import { makePlan, FrameProcessor } from './pipeline.js';
+import { makePlan, FrameProcessor, freeCanvas } from './pipeline.js';
 
 export async function probeVideo(file) {
   const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
@@ -123,6 +123,8 @@ export async function processVideo(file, settings, onProgress, signal) {
     await conversion.execute();
   } finally {
     signal?.removeEventListener('abort', abort);
+    proc.dispose();
+    freeCanvas(prev); freeCanvas(mid);
   }
   if (signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
 

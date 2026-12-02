@@ -1,6 +1,6 @@
 import { hasWebGPU, loadModel, backend } from './engine.js';
 import { applyAdjust, DEFAULT_ADJUST } from './filters.js';
-import { makePlan, FrameProcessor, SCALES } from './pipeline.js';
+import { makePlan, FrameProcessor, SCALES, freeCanvas } from './pipeline.js';
 import { loadImage, canvasToBlob } from './image.js';
 import { probeVideo, grabFrame, processVideo } from './video.js';
 
@@ -23,7 +23,7 @@ const state = {
   src: null,         // canvas con la imagen o el fotograma de vista previa
   time: 0,
   settings: { scale: 'x2', ai: true, denoise: 0.5, adjust: { ...DEFAULT_ADJUST }, interpolate: false, keepAudio: true },
-  baseKey: '', base: null, perFrame: 0,
+  baseKey: '', base: null, proc: null, perFrame: 0,
   busy: false,
   resultUrl: null,
 };
@@ -77,7 +77,14 @@ $('modeTabs').addEventListener('click', (e) => {
   if (b && !state.busy) setMode(b.dataset.mode);
 });
 
+function freePreview() {
+  state.proc?.dispose();
+  state.proc = null; state.base = null; state.baseKey = '';
+  freeCanvas(afterCv);
+}
+
 function resetFile() {
+  freePreview(); freeCanvas(state.src);
   state.file = null; state.info = null; state.src = null; state.base = null; state.baseKey = '';
   $('file').value = '';
   $('pick').hidden = false;
@@ -108,10 +115,13 @@ $('file').addEventListener('change', async () => {
       state.time = Math.min(duration * 0.1, 3);
       $('timeRange').value = String(Math.round((state.time / duration) * 1000));
       $('timeLabel').textContent = clock(state.time);
+      freePreview(); freeCanvas(state.src);
       state.src = await grabFrame(state.info, state.time);
     } else {
+      freePreview(); freeCanvas(state.src);
       state.src = await loadImage(f);
-      $('fileMeta').textContent = `${state.src.width}×${state.src.height} · ${f.size > 1e6 ? (f.size / 1e6).toFixed(1) + ' MB' : Math.ceil(f.size / 1e3) + ' KB'}`;
+      const r = state.src.reduced;
+      $('fileMeta').textContent = `${r ? `${r.w}×${r.h} → ${state.src.width}×${state.src.height}` : `${state.src.width}×${state.src.height}`} · ${f.size > 1e6 ? (f.size / 1e6).toFixed(1) + ' MB' : Math.ceil(f.size / 1e3) + ' KB'}`;
     }
     drawBefore();
     renderScaleChips();
@@ -131,6 +141,7 @@ $('timeRange').addEventListener('change', async () => {
   state.time = Math.min((+$('timeRange').value / 1000) * state.info.duration, Math.max(0, state.info.duration - 0.05));
   try {
     setPreviewBusy('Leyendo fotograma…');
+    freePreview(); freeCanvas(state.src);
     state.src = await grabFrame(state.info, state.time);
     state.baseKey = '';
     drawBefore();
@@ -141,8 +152,9 @@ $('timeRange').addEventListener('change', async () => {
 // ---------- Comparador antes / después ----------
 const beforeCv = $('beforeCv'), afterCv = $('afterCv');
 function drawBefore() {
-  beforeCv.width = state.src.width; beforeCv.height = state.src.height;
-  beforeCv.getContext('2d').drawImage(state.src, 0, 0);
+  const s = Math.min(1, Math.sqrt(2_100_000 / (state.src.width * state.src.height)));
+  beforeCv.width = Math.round(state.src.width * s); beforeCv.height = Math.round(state.src.height * s);
+  beforeCv.getContext('2d').drawImage(state.src, 0, 0, beforeCv.width, beforeCv.height);
 }
 function setSplit(pct) {
   pct = Math.max(0, Math.min(100, pct));
@@ -273,7 +285,9 @@ async function runPreview() {
           setBadge();
         }
         setPreviewBusy(plan.ai ? 'Mejorando con IA…' : 'Generando vista previa…');
+        freePreview();
         const proc = new FrameProcessor(plan);
+        state.proc = proc;
         // Primera ejecución en GPU incluye compilación: se mide la segunda si es rápida.
         const t0 = performance.now();
         await proc.base(state.src);
@@ -348,6 +362,7 @@ async function runVideo(test) {
   if (!state.file) return;
   showError(null);
   abortCtl = new AbortController();
+  freePreview();
   setBusy(true, test ? 'Probando 3 segundos…' : 'Mejorando vídeo…');
   try {
     if (state.settings.ai) await loadModel((s) => { $('progText').textContent = s; });
@@ -365,6 +380,7 @@ async function runVideo(test) {
   } finally {
     setBusy(false);
     $('editor').hidden = !$('result').hidden;
+    requestPreview();
   }
 }
 
