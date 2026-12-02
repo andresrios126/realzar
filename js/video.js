@@ -17,11 +17,66 @@ export async function probeVideo(file) {
     const st = await track.computePacketStats(120);
     if (st.averagePacketRate > 0) fps = st.averagePacketRate;
   } catch { /* se queda en 30 */ }
-  return { input, track, width: track.displayWidth, height: track.displayHeight, duration, fps };
+  return { file, input, track, width: track.displayWidth, height: track.displayHeight, duration, fps };
 }
 
+const withTimeout = (p, ms, msg) => {
+  let id;
+  return Promise.race([p, new Promise((_, rej) => { id = setTimeout(() => rej(new Error(msg)), ms); })])
+    .finally(() => clearTimeout(id));
+};
+
+// Las lecturas van de una en una: varias a la vez pueden agotar los
+// decodificadores de hardware del iPhone y quedarse bloqueadas.
+let grabChain = Promise.resolve();
+
 /** Devuelve un fotograma (canvas) del instante `time` en segundos, ya rotado. */
-export async function grabFrame(info, time) {
+export function grabFrame(info, time) {
+  const run = async () => {
+    try {
+      return await withTimeout(grabWithDecoder(info, time), 10000, 'El decodificador no respondió');
+    } catch (e) {
+      console.warn('Lectura con WebCodecs fallida, uso el reproductor de Safari:', e);
+      return await withTimeout(grabWithElement(info.file, time), 15000,
+        'No se pudo leer el fotograma. Cierra la app, vuelve a abrirla y prueba otro punto del vídeo.');
+    }
+  };
+  const p = grabChain.then(run, run);
+  grabChain = p.catch(() => {});
+  return p;
+}
+
+/** Alternativa: el reproductor de vídeo nativo de Safari. */
+async function grabWithElement(file, time) {
+  const url = URL.createObjectURL(file);
+  const v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.preload = 'auto';
+  v.setAttribute('playsinline', '');
+  try {
+    const once = (ev) => new Promise((res, rej) => {
+      v.addEventListener(ev, res, { once: true });
+      v.addEventListener('error', () => rej(new Error('El reproductor no pudo abrir el vídeo.')), { once: true });
+    });
+    const loaded = once('loadeddata');
+    v.src = url;
+    v.load();
+    // iOS a veces no carga fotogramas hasta que el vídeo se "reproduce".
+    try { await v.play(); v.pause(); } catch { /* sin permiso para reproducir: seguimos */ }
+    if (v.readyState < 2) await loaded;
+    const seeked = once('seeked');
+    v.currentTime = Math.min(Math.max(0, time), Math.max(0, v.duration - 0.05));
+    await seeked;
+    const c = document.createElement('canvas');
+    c.width = v.videoWidth; c.height = v.videoHeight;
+    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+    return c;
+  } finally {
+    v.removeAttribute('src'); v.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function grabWithDecoder(info, time) {
   const sink = new VideoSampleSink(info.track);
   const t0 = await info.track.getFirstTimestamp();
   const sample = await sink.getSample(t0 + Math.max(0, time));

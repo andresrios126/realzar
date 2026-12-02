@@ -139,15 +139,24 @@ $('timeRange').addEventListener('input', () => {
 $('timeRange').addEventListener('change', async () => {
   if (!state.info) return;
   state.time = Math.min((+$('timeRange').value / 1000) * state.info.duration, Math.max(0, state.info.duration - 0.05));
+  const token = ++grabToken;
+  showError(null);
+  previewAbort?.abort(); // detiene la vista previa con IA en curso
   try {
+    while (previewRunning) await new Promise((r) => setTimeout(r, 50));
+    if (token !== grabToken) return;
     setPreviewBusy('Leyendo fotograma…');
+    const c = await grabFrame(state.info, state.time);
+    if (token !== grabToken) { freeCanvas(c); return; } // ya se pidió otro
     freePreview(); freeCanvas(state.src);
-    state.src = await grabFrame(state.info, state.time);
-    state.baseKey = '';
+    state.src = c;
     drawBefore();
     requestPreview();
-  } catch (e) { setPreviewBusy(null); showError(e); }
+  } catch (e) {
+    if (token === grabToken) { setPreviewBusy(null); showError(e); }
+  }
 });
+let grabToken = 0;
 
 // ---------- Comparador antes / después ----------
 const beforeCv = $('beforeCv'), afterCv = $('afterCv');
@@ -287,7 +296,7 @@ function progressReporter(label) {
   };
 }
 
-let previewRunning = false, previewDirty = false;
+let previewRunning = false, previewDirty = false, previewAbort = null;
 function requestPreview() {
   updateOutSize();
   previewDirty = true;
@@ -313,11 +322,12 @@ async function runPreview() {
         state.proc = proc;
         // Primera ejecución en GPU incluye compilación: se mide la segunda si es rápida.
         const t0 = performance.now();
-        await proc.base(state.src, undefined, plan.ai ? progressReporter('Mejorando con IA…') : undefined);
+        previewAbort = new AbortController();
+        await proc.base(state.src, previewAbort.signal, plan.ai ? progressReporter('Mejorando con IA…') : undefined);
         state.perFrame = (performance.now() - t0) / 1000;
         if (plan.ai && state.mode === 'video' && state.perFrame < 8) {
           const t1 = performance.now();
-          await proc.base(state.src, undefined, progressReporter('Midiendo velocidad…'));
+          await proc.base(state.src, previewAbort.signal, progressReporter('Midiendo velocidad…'));
           state.perFrame = (performance.now() - t1) / 1000;
         }
         state.base = proc.out;
@@ -327,10 +337,11 @@ async function runPreview() {
       updateEstimate();
     }
   } catch (e) {
-    showError(e);
+    if (e.name !== 'AbortError') showError(e);
   } finally {
     setPreviewBusy(null);
     previewRunning = false;
+    previewAbort = null;
   }
 }
 
