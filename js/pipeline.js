@@ -23,7 +23,7 @@ const even = (n) => Math.max(2, Math.round(n / 2) * 2);
  * Calcula tamaños de salida y de entrada a la IA.
  * @param {'video'|'image'} kind
  */
-export function makePlan(sw, sh, { scale = 'x2', ai = true, denoise = 0.5, adjust } = {}, kind = 'image') {
+export function makePlan(sw, sh, { scale = 'x2', ai = true, denoise = 0.5, adjust, speed = 'fast' } = {}, kind = 'image') {
   const sc = SCALES[scale] || SCALES.x2;
   let f = sc.factor ?? sc.short / Math.min(sw, sh);
   if (kind === 'video') {
@@ -37,11 +37,16 @@ export function makePlan(sw, sh, { scale = 'x2', ai = true, denoise = 0.5, adjus
 
   let aiW = 0, aiH = 0;
   if (ai) {
-    // La IA multiplica x4. Si la salida es más pequeña que eso, se le da una
-    // entrada reducida (como mínimo ~720 px o la mitad de la salida) para
-    // ahorrar tiempo sin perder calidad visible.
+    // La IA siempre multiplica x4 y luego se ajusta al tamaño final. Cuanto más
+    // pequeña es su entrada, más rápido (el coste crece con los píxeles):
+    //  - fast: entrada ≈ salida/4 (sin reducir la original más de la mitad)
+    //  - balanced: entrada ≈ salida/2 (el resultado se afina al reducirlo)
+    //  - max: la imagen original completa
     const srcLong = Math.max(sw, sh), outLong = Math.max(outW, outH);
-    let aiLong = Math.min(srcLong, Math.max(Math.ceil(outLong / 2), 720));
+    let aiLong;
+    if (speed === 'max') aiLong = srcLong;
+    else if (speed === 'balanced') aiLong = Math.min(srcLong, Math.max(Math.ceil(outLong / 2), Math.ceil(srcLong / 2)));
+    else aiLong = Math.min(srcLong, Math.max(Math.ceil(outLong / 4), Math.ceil(srcLong / 2)));
     let s = aiLong / srcLong;
     s = Math.min(s, Math.sqrt(MAX_CANVAS_PIXELS / (AI_SCALE * AI_SCALE * sw * sh)));
     aiW = Math.max(1, Math.round(sw * s));

@@ -22,7 +22,7 @@ const state = {
   info: null,        // datos del vídeo
   src: null,         // canvas con la imagen o el fotograma de vista previa
   time: 0,
-  settings: { scale: 'x2', ai: true, denoise: 0.5, adjust: { ...DEFAULT_ADJUST }, interpolate: false, keepAudio: true },
+  settings: { scale: 'x2', ai: true, denoise: 0.5, adjust: { ...DEFAULT_ADJUST }, interpolate: false, keepAudio: true, speed: 'fast' },
   baseKey: '', base: null, proc: null, perFrame: 0,
   busy: false,
   resultUrl: null,
@@ -228,9 +228,30 @@ $('aiToggle').checked = state.settings.ai;
 $('aiToggle').onchange = () => {
   state.settings.ai = $('aiToggle').checked;
   $('denoiseRow').hidden = !state.settings.ai;
+  $('speedRow').hidden = !state.settings.ai;
   saveSettings(); requestPreview();
 };
 $('denoiseRow').hidden = !state.settings.ai;
+$('speedRow').hidden = !state.settings.ai;
+const SPEEDS = {
+  fast: ['Rápida', 'La más rápida. Muy buena para la mayoría de vídeos y fotos.'],
+  balanced: ['Equilibrada', 'Algo más de detalle; tarda unas 2–4 veces más.'],
+  max: ['Máxima', 'Todo el detalle posible; la más lenta.'],
+};
+function renderSpeedChips() {
+  const box = $('speedChips');
+  box.innerHTML = '';
+  for (const [k, [label]] of Object.entries(SPEEDS)) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.setAttribute('aria-pressed', String(state.settings.speed === k));
+    b.onclick = () => { state.settings.speed = k; saveSettings(); renderSpeedChips(); requestPreview(); };
+    box.appendChild(b);
+  }
+  $('speedHint').textContent = (SPEEDS[state.settings.speed] || SPEEDS.fast)[1];
+}
+if (!SPEEDS[state.settings.speed]) state.settings.speed = 'fast';
+renderSpeedChips();
 $('denoise').value = String(Math.round(state.settings.denoise * 100));
 const showDenoise = () => { $('denoiseVal').textContent = $('denoise').value + '%'; };
 showDenoise();

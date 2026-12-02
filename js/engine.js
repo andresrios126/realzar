@@ -6,17 +6,21 @@ ort.env.wasm.wasmPaths = new URL('../lib/', import.meta.url).href;
 ort.env.wasm.numThreads = 1; // GitHub Pages no permite aislamiento cross-origin
 ort.env.logLevel = 'error';
 
-const MODEL_URL = new URL('../models/realesr-general-x4v3.onnx', import.meta.url).href;
+const MODEL_FP32 = new URL('../models/realesr-general-x4v3.onnx', import.meta.url).href;
+// Media precisión: ~2× más rápida en GPUs que la admiten (las de Apple sí).
+const MODEL_FP16 = new URL('../models/realesr-general-x4v3-fp16.onnx', import.meta.url).href;
 export const AI_SCALE = 4;
 
 // Imágenes pequeñas se procesan enteras; las grandes, por bloques ("tiles")
 // con un margen solapado para que no se noten las uniones.
-const WHOLE_MAX_PIXELS = 360 * 640;
-const TILE = 256;
+// Bloques grandes = menos pasadas y menos tiempo perdido entre ellas.
+const WHOLE_MAX_PIXELS = 540 * 960;
+const TILE = 384;
 const PAD = 12;
 
 let sessionPromise = null;
 export let backend = null;
+export let precision = null;
 
 // ?cpu en la URL fuerza la CPU (útil para diagnosticar).
 const FORCE_CPU = typeof location !== 'undefined' && new URLSearchParams(location.search).has('cpu');
@@ -25,25 +29,63 @@ export function hasWebGPU() {
   return !FORCE_CPU && typeof navigator !== 'undefined' && !!navigator.gpu;
 }
 
+async function supportsF16() {
+  try {
+    const adapter = await navigator.gpu.requestAdapter();
+    return !!adapter?.features.has('shader-f16');
+  } catch { return false; }
+}
+
+// Entrada de prueba fija y medias esperadas (por canal y cuadrante) calculadas
+// con el modelo original en fp32.
+const SELF_TEST_EXPECTED = [0.4746, 0.5752, 0.5776, 0.4739, 0.5363, 0.4022, 0.4085, 0.5148, 0.4262, 0.494, 0.4874, 0.4342];
+async function selfTest(session) {
+  const n = 16, inp = new Float32Array(3 * n * n);
+  for (let c = 0; c < 3; c++) for (let y = 0; y < n; y++) for (let x = 0; x < n; x++)
+    inp[c * n * n + y * n + x] = ((x + y * 3 + c * 7) % 17) / 16;
+  const out = await runModel(session, inp, n, n, 0.5);
+  const N = n * 4, half = N / 2;
+  let k = 0;
+  for (let c = 0; c < 3; c++) for (let qy = 0; qy < 2; qy++) for (let qx = 0; qx < 2; qx++) {
+    let sum = 0;
+    for (let y = qy * half; y < (qy + 1) * half; y++) for (let x = qx * half; x < (qx + 1) * half; x++) sum += out[c * N * N + y * N + x];
+    const mean = sum / (half * half);
+    if (!Number.isFinite(mean) || Math.abs(mean - SELF_TEST_EXPECTED[k++]) > 0.01) return false;
+  }
+  return true;
+}
+
+const fetchModel = async (url) => {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('No se pudo descargar el modelo (' + res.status + ')');
+  return new Uint8Array(await res.arrayBuffer());
+};
+
 export function loadModel(onStatus = () => {}) {
   if (!sessionPromise) {
     sessionPromise = (async () => {
-      onStatus('Descargando modelo de IA…');
-      const res = await fetch(MODEL_URL);
-      if (!res.ok) throw new Error('No se pudo descargar el modelo (' + res.status + ')');
-      const bytes = new Uint8Array(await res.arrayBuffer());
-      const providers = hasWebGPU() ? ['webgpu', 'wasm'] : ['wasm'];
-      for (const ep of providers) {
+      const candidates = [];
+      if (hasWebGPU()) {
+        if (await supportsF16()) candidates.push({ ep: 'webgpu', url: MODEL_FP16, prec: 'fp16' });
+        candidates.push({ ep: 'webgpu', url: MODEL_FP32, prec: 'fp32' });
+      }
+      candidates.push({ ep: 'wasm', url: MODEL_FP32, prec: 'fp32' });
+      for (const c of candidates) {
         try {
-          onStatus(ep === 'webgpu' ? 'Preparando la GPU…' : 'Preparando la CPU…');
+          onStatus('Descargando modelo de IA…');
+          const bytes = await fetchModel(c.url);
+          onStatus(c.ep === 'webgpu' ? 'Preparando la GPU…' : 'Preparando la CPU…');
           const s = await ort.InferenceSession.create(bytes, {
-            executionProviders: [ep],
+            executionProviders: [c.ep],
             graphOptimizationLevel: 'all',
           });
-          backend = ep;
+          // Comprobación: algunas GPUs dan resultados erróneos (sobre todo en fp16).
+          if (!(await selfTest(s))) throw new Error('resultado incorrecto en ' + c.prec);
+          backend = c.ep;
+          precision = c.prec;
           return s;
         } catch (e) {
-          console.warn('No se pudo usar ' + ep, e);
+          console.warn('No se pudo usar ' + c.ep + '/' + c.prec, e);
         }
       }
       throw new Error('Este navegador no puede ejecutar el modelo de IA.');

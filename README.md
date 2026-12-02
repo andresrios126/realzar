@@ -8,6 +8,7 @@ Todo el procesamiento ocurre en el dispositivo: los archivos **no se suben a nin
 | Función | Cómo |
 |---|---|
 | Subir resolución (×2, ×4, 1080p, 4K) | IA Real-ESRGAN (`realesr-general-x4v3`) en la GPU con WebGPU |
+| Velocidad (Rápida / Equilibrada / Máxima) | Ajusta a qué resolución trabaja la IA; en GPUs con fp16 se usa un modelo de media precisión (~2× más rápido) |
 | Quitar ruido / pixelado | El mismo modelo, con un control de intensidad de la reducción de ruido |
 | Color y nitidez | Brillo, contraste, saturación, calidez y nitidez (WebGL, en tiempo real) |
 | Más fluidez | Duplica los FPS (p. ej. 30 → 60) con fotogramas intermedios fusionados (solo vídeo) |
@@ -39,7 +40,7 @@ js/engine.js                 IA con ONNX Runtime Web (WebGPU → WASM)
 js/pipeline.js               IA + tamaño final + ajustes de color
 js/video.js                  Decodificar / codificar vídeo con Mediabunny (WebCodecs)
 js/filters.js                Color y nitidez en WebGL2
-models/                      Modelo Real-ESRGAN en ONNX (pesos fp16, ~5 MB)
+models/                      Modelo Real-ESRGAN en ONNX: fp32 y fp16 (~5 MB cada uno)
 lib/                         Mediabunny y ONNX Runtime Web (copias locales)
 sw.js                        Caché para usarla sin conexión
 ```

@@ -1,6 +1,6 @@
 // Guarda la app, las librerías y el modelo para que funcione sin conexión.
 // Cambia VERSION al publicar cambios para que el iPhone descargue la nueva versión.
-const VERSION = 'realzar-v5';
+const VERSION = 'realzar-v6';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/engine.js', 'js/filters.js', 'js/pipeline.js', 'js/image.js', 'js/video.js',
