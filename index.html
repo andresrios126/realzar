@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Realzar</title>
+  <meta name="description" content="Mejora vídeos e imágenes con IA en tu propio dispositivo.">
+  <meta name="theme-color" content="#0e0f13">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Realzar">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <header class="top">
+    <h1>Realzar</h1>
+    <span id="badge" class="badge">…</span>
+  </header>
+
+  <main>
+    <div class="seg" role="tablist" id="modeTabs">
+      <button role="tab" data-mode="video" aria-selected="true">Vídeo</button>
+      <button role="tab" data-mode="image" aria-selected="false">Imagen</button>
+    </div>
+
+    <!-- Elegir archivo -->
+    <section id="pick" class="card pick">
+      <label class="pick-btn">
+        <input type="file" id="file" accept="video/*" hidden>
+        <span class="pick-icon" aria-hidden="true">＋</span>
+        <span id="pickLabel">Elegir vídeo</span>
+      </label>
+      <p class="muted small" id="pickHint">Se procesa en tu iPhone. Nada se sube a internet.</p>
+    </section>
+
+    <!-- Editor -->
+    <section id="editor" hidden>
+      <div class="file-row">
+        <div>
+          <div id="fileName" class="file-name"></div>
+          <div id="fileMeta" class="muted small"></div>
+        </div>
+        <button class="ghost" id="changeFile">Cambiar</button>
+      </div>
+
+      <div class="compare-wrap">
+        <div class="compare" id="compare">
+          <div class="compare-inner" id="compareInner">
+            <canvas id="beforeCv"></canvas>
+            <canvas id="afterCv"></canvas>
+            <div class="divider" id="divider"><span class="handle" aria-hidden="true">⇆</span></div>
+            <span class="tag tag-l">Antes</span>
+            <span class="tag tag-r">Después</span>
+          </div>
+          <div class="busy" id="previewBusy" hidden><span class="spinner"></span><span id="previewBusyText">Generando vista previa…</span></div>
+        </div>
+        <div class="compare-tools">
+          <button class="ghost small-btn" id="zoomBtn">Zoom 1×</button>
+          <span class="muted small" id="previewInfo"></span>
+        </div>
+        <label class="row-range" id="timeRow">
+          <span class="small">Fotograma</span>
+          <input type="range" id="timeRange" min="0" max="1000" value="100">
+          <span class="small mono" id="timeLabel">0:00</span>
+        </label>
+      </div>
+
+      <div class="card">
+        <h2>Resolución</h2>
+        <div class="chips" id="scaleChips"></div>
+        <p class="small muted" id="outSize"></p>
+      </div>
+
+      <div class="card">
+        <div class="switch-row">
+          <div>
+            <h2>Mejora con IA</h2>
+            <p class="small muted">Real-ESRGAN: recupera detalle, quita pixelado y artefactos.</p>
+          </div>
+          <input type="checkbox" class="switch" id="aiToggle" checked>
+        </div>
+        <label class="slider" id="denoiseRow">
+          <span>Reducción de ruido <b id="denoiseVal"></b></span>
+          <input type="range" id="denoise" min="0" max="100" value="50">
+        </label>
+      </div>
+
+      <div class="card">
+        <div class="switch-row">
+          <h2>Color y nitidez</h2>
+          <button class="ghost small-btn" id="resetAdj">Restablecer</button>
+        </div>
+        <div id="adjSliders"></div>
+      </div>
+
+      <div class="card" id="fpsCard">
+        <div class="switch-row">
+          <div>
+            <h2>Más fluidez</h2>
+            <p class="small muted">Duplica los fotogramas por segundo (p. ej. 30 → 60) con fotogramas intermedios fusionados.</p>
+          </div>
+          <input type="checkbox" class="switch" id="fpsToggle">
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="secondary" id="testBtn">Probar 3 segundos</button>
+        <button class="primary" id="runBtn">Mejorar vídeo</button>
+      </div>
+      <p class="small muted center" id="estimate"></p>
+    </section>
+
+    <!-- Progreso -->
+    <section id="progress" class="card" hidden>
+      <h2 id="progTitle">Procesando…</h2>
+      <div class="bar"><div id="progBar"></div></div>
+      <p class="small mono" id="progText"></p>
+      <p class="small muted">Mantén la app abierta y la pantalla encendida hasta que termine.</p>
+      <button class="ghost danger" id="cancelBtn">Cancelar</button>
+    </section>
+
+    <!-- Resultado -->
+    <section id="result" class="card" hidden>
+      <h2>Listo</h2>
+      <div id="resultMedia" class="result-media"></div>
+      <p class="small muted" id="resultInfo"></p>
+      <div class="actions">
+        <button class="primary" id="saveBtn">Guardar / Compartir</button>
+        <a class="button secondary" id="downloadBtn" download>Descargar</a>
+      </div>
+      <button class="ghost" id="backBtn">Seguir editando</button>
+    </section>
+
+    <p id="error" class="error" hidden></p>
+  </main>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

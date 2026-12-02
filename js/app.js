@@ -1,0 +1,418 @@
+import { hasWebGPU, loadModel, backend } from './engine.js';
+import { applyAdjust, DEFAULT_ADJUST } from './filters.js';
+import { makePlan, FrameProcessor, SCALES } from './pipeline.js';
+import { loadImage, canvasToBlob } from './image.js';
+import { probeVideo, grabFrame, processVideo } from './video.js';
+
+const $ = (id) => document.getElementById(id);
+
+// ---------- Estado ----------
+const ADJ_DEFS = [
+  { key: 'bright', label: 'Brillo' },
+  { key: 'contrast', label: 'Contraste' },
+  { key: 'sat', label: 'Saturación' },
+  { key: 'warm', label: 'Calidez' },
+  { key: 'sharp', label: 'Nitidez', min: 0 },
+];
+const SCALE_KEYS = { video: ['none', 'x2', 'x4', 'p1080', 'p2160'], image: ['none', 'x2', 'x4'] };
+
+const state = {
+  mode: 'video',
+  file: null,
+  info: null,        // datos del vídeo
+  src: null,         // canvas con la imagen o el fotograma de vista previa
+  time: 0,
+  settings: { scale: 'x2', ai: true, denoise: 0.5, adjust: { ...DEFAULT_ADJUST }, interpolate: false },
+  baseKey: '', base: null, perFrame: 0,
+  busy: false,
+  resultUrl: null,
+};
+
+try {
+  const saved = JSON.parse(localStorage.getItem('realzar.settings') || 'null');
+  if (saved) Object.assign(state.settings, saved, { adjust: { ...DEFAULT_ADJUST, ...saved.adjust } });
+} catch { /* sin almacenamiento */ }
+const saveSettings = () => { try { localStorage.setItem('realzar.settings', JSON.stringify(state.settings)); } catch { /* */ } };
+
+// ---------- Utilidades ----------
+const fmtTime = (s) => {
+  if (!isFinite(s)) return '–';
+  s = Math.round(s);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  return h ? `${h} h ${m} min` : m ? `${m}:${String(r).padStart(2, '0')} min` : `${r} s`;
+};
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const showError = (e) => {
+  if (e) console.error(e);
+  const el = $('error');
+  el.textContent = e ? (e.message || String(e)) : '';
+  el.hidden = !e;
+};
+
+// ---------- Indicador GPU ----------
+const badge = $('badge');
+function setBadge() {
+  const b = backend || (hasWebGPU() ? 'webgpu' : 'wasm');
+  badge.textContent = b === 'webgpu' ? 'GPU ✓' : 'Sin GPU · lento';
+  badge.className = 'badge ' + (b === 'webgpu' ? 'gpu' : 'cpu');
+}
+setBadge();
+
+// ---------- Modo (vídeo / imagen) ----------
+function setMode(mode) {
+  state.mode = mode;
+  for (const b of $('modeTabs').querySelectorAll('button')) b.setAttribute('aria-selected', String(b.dataset.mode === mode));
+  $('file').accept = mode === 'video' ? 'video/*' : 'image/*';
+  $('pickLabel').textContent = mode === 'video' ? 'Elegir vídeo' : 'Elegir imagen';
+  $('runBtn').textContent = mode === 'video' ? 'Mejorar vídeo' : 'Guardar imagen mejorada';
+  $('testBtn').hidden = mode !== 'video';
+  $('fpsCard').hidden = mode !== 'video';
+  $('timeRow').hidden = mode !== 'video';
+  if (!SCALE_KEYS[mode].includes(state.settings.scale)) state.settings.scale = 'x2';
+  resetFile();
+}
+$('modeTabs').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (b && !state.busy) setMode(b.dataset.mode);
+});
+
+function resetFile() {
+  state.file = null; state.info = null; state.src = null; state.base = null; state.baseKey = '';
+  $('file').value = '';
+  $('pick').hidden = false;
+  $('editor').hidden = true;
+  $('result').hidden = true;
+  showError(null);
+}
+$('changeFile').onclick = () => $('file').click();
+
+// ---------- Cargar archivo ----------
+$('file').addEventListener('change', async () => {
+  const f = $('file').files[0];
+  if (!f) return;
+  showError(null);
+  state.file = f;
+  state.base = null; state.baseKey = '';
+  $('pick').hidden = true;
+  $('editor').hidden = false;
+  $('result').hidden = true;
+  $('fileName').textContent = f.name;
+  $('fileMeta').textContent = 'Leyendo…';
+  setPreviewBusy('Leyendo archivo…');
+  try {
+    if (state.mode === 'video') {
+      state.info = await probeVideo(f);
+      const { width, height, duration, fps } = state.info;
+      $('fileMeta').textContent = `${width}×${height} · ${clock(duration)} · ${Math.round(fps)} fps`;
+      state.time = Math.min(duration * 0.1, 3);
+      $('timeRange').value = String(Math.round((state.time / duration) * 1000));
+      $('timeLabel').textContent = clock(state.time);
+      state.src = await grabFrame(state.info, state.time);
+    } else {
+      state.src = await loadImage(f);
+      $('fileMeta').textContent = `${state.src.width}×${state.src.height} · ${f.size > 1e6 ? (f.size / 1e6).toFixed(1) + ' MB' : Math.ceil(f.size / 1e3) + ' KB'}`;
+    }
+    drawBefore();
+    renderScaleChips();
+    requestPreview();
+  } catch (e) {
+    setPreviewBusy(null);
+    showError(e);
+  }
+});
+
+$('timeRange').addEventListener('input', () => {
+  if (!state.info) return;
+  $('timeLabel').textContent = clock((+$('timeRange').value / 1000) * state.info.duration);
+});
+$('timeRange').addEventListener('change', async () => {
+  if (!state.info) return;
+  state.time = Math.min((+$('timeRange').value / 1000) * state.info.duration, Math.max(0, state.info.duration - 0.05));
+  try {
+    setPreviewBusy('Leyendo fotograma…');
+    state.src = await grabFrame(state.info, state.time);
+    state.baseKey = '';
+    drawBefore();
+    requestPreview();
+  } catch (e) { setPreviewBusy(null); showError(e); }
+});
+
+// ---------- Comparador antes / después ----------
+const beforeCv = $('beforeCv'), afterCv = $('afterCv');
+function drawBefore() {
+  beforeCv.width = state.src.width; beforeCv.height = state.src.height;
+  beforeCv.getContext('2d').drawImage(state.src, 0, 0);
+}
+function setSplit(pct) {
+  pct = Math.max(0, Math.min(100, pct));
+  afterCv.style.clipPath = `inset(0 0 0 ${pct}%)`;
+  $('divider').style.left = pct + '%';
+}
+{
+  const div = $('divider');
+  let dragging = false;
+  const move = (e) => {
+    if (!dragging) return;
+    const r = $('compareInner').getBoundingClientRect();
+    setSplit(((e.clientX - r.left) / r.width) * 100);
+    e.preventDefault();
+  };
+  div.addEventListener('pointerdown', (e) => { dragging = true; div.setPointerCapture(e.pointerId); e.preventDefault(); });
+  div.addEventListener('pointermove', move);
+  div.addEventListener('pointerup', () => { dragging = false; });
+  div.addEventListener('pointercancel', () => { dragging = false; });
+  // Tocar la imagen también mueve la línea.
+  $('compareInner').addEventListener('click', (e) => {
+    if (e.target.closest('.divider')) return;
+    const r = $('compareInner').getBoundingClientRect();
+    setSplit(((e.clientX - r.left) / r.width) * 100);
+  });
+}
+let zoom = 1;
+$('zoomBtn').onclick = () => {
+  zoom = zoom === 1 ? 2 : zoom === 2 ? 4 : 1;
+  $('compareInner').style.width = zoom * 100 + '%';
+  $('zoomBtn').textContent = `Zoom ${zoom}×`;
+};
+
+// ---------- Controles ----------
+function renderScaleChips() {
+  const box = $('scaleChips');
+  box.innerHTML = '';
+  for (const k of SCALE_KEYS[state.mode]) {
+    const b = document.createElement('button');
+    b.textContent = SCALES[k].label;
+    b.setAttribute('aria-pressed', String(state.settings.scale === k));
+    b.onclick = () => { state.settings.scale = k; saveSettings(); renderScaleChips(); requestPreview(); };
+    box.appendChild(b);
+  }
+  updateOutSize();
+}
+
+function currentPlan() {
+  if (!state.src) return null;
+  return makePlan(state.src.width, state.src.height, state.settings, state.mode);
+}
+
+function updateOutSize() {
+  const p = currentPlan();
+  if (!p) return;
+  let t = `Resultado: ${p.outW}×${p.outH}`;
+  if (p.limited) t += ' (máximo posible en este dispositivo)';
+  $('outSize').textContent = t;
+}
+
+$('aiToggle').checked = state.settings.ai;
+$('aiToggle').onchange = () => {
+  state.settings.ai = $('aiToggle').checked;
+  $('denoiseRow').hidden = !state.settings.ai;
+  saveSettings(); requestPreview();
+};
+$('denoiseRow').hidden = !state.settings.ai;
+$('denoise').value = String(Math.round(state.settings.denoise * 100));
+const showDenoise = () => { $('denoiseVal').textContent = $('denoise').value + '%'; };
+showDenoise();
+$('denoise').oninput = showDenoise;
+$('denoise').onchange = () => { state.settings.denoise = +$('denoise').value / 100; saveSettings(); requestPreview(); };
+
+const adjBox = $('adjSliders');
+for (const d of ADJ_DEFS) {
+  const lab = document.createElement('label');
+  lab.className = 'slider';
+  lab.innerHTML = `<span>${d.label} <b></b></span><input type="range" min="${d.min ?? -100}" max="100" step="1">`;
+  const input = lab.querySelector('input'), val = lab.querySelector('b');
+  const show = () => { const v = +input.value; val.textContent = (v > 0 && d.min === undefined ? '+' : '') + v; };
+  input.value = String(Math.round((state.settings.adjust[d.key] || 0) * 100));
+  show();
+  input.addEventListener('input', () => {
+    show();
+    state.settings.adjust[d.key] = +input.value / 100;
+    scheduleAdjust();
+  });
+  input.addEventListener('change', saveSettings);
+  input.dataset.key = d.key;
+  adjBox.appendChild(lab);
+}
+$('resetAdj').onclick = () => {
+  state.settings.adjust = { ...DEFAULT_ADJUST };
+  for (const i of adjBox.querySelectorAll('input')) { i.value = '0'; i.dispatchEvent(new Event('input')); }
+  saveSettings();
+};
+
+$('fpsToggle').checked = state.settings.interpolate;
+$('fpsToggle').onchange = () => { state.settings.interpolate = $('fpsToggle').checked; saveSettings(); updateEstimate(); };
+
+// ---------- Vista previa ----------
+function setPreviewBusy(text) {
+  $('previewBusy').hidden = !text;
+  if (text) $('previewBusyText').textContent = text;
+}
+
+let previewRunning = false, previewDirty = false;
+function requestPreview() {
+  updateOutSize();
+  previewDirty = true;
+  if (!previewRunning) runPreview();
+}
+
+async function runPreview() {
+  previewRunning = true;
+  try {
+    while (previewDirty && state.src) {
+      previewDirty = false;
+      const plan = currentPlan();
+      const key = [plan.outW, plan.outH, plan.ai, plan.aiW, plan.denoise, state.time, state.file?.name].join('|');
+      if (key !== state.baseKey) {
+        if (plan.ai) {
+          setPreviewBusy('Preparando IA…');
+          await loadModel((s) => setPreviewBusy(s));
+          setBadge();
+        }
+        setPreviewBusy(plan.ai ? 'Mejorando con IA…' : 'Generando vista previa…');
+        const proc = new FrameProcessor(plan);
+        // Primera ejecución en GPU incluye compilación: se mide la segunda si es rápida.
+        const t0 = performance.now();
+        await proc.base(state.src);
+        state.perFrame = (performance.now() - t0) / 1000;
+        if (plan.ai && state.mode === 'video' && state.perFrame < 8) {
+          const t1 = performance.now();
+          await proc.base(state.src);
+          state.perFrame = (performance.now() - t1) / 1000;
+        }
+        state.base = proc.out;
+        state.baseKey = key;
+      }
+      paintAfter();
+      updateEstimate();
+    }
+  } catch (e) {
+    showError(e);
+  } finally {
+    setPreviewBusy(null);
+    previewRunning = false;
+  }
+}
+
+function paintAfter() {
+  if (!state.base) return;
+  afterCv.width = state.base.width; afterCv.height = state.base.height;
+  afterCv.getContext('2d').drawImage(state.base, 0, 0);
+  applyAdjust(afterCv, state.settings.adjust);
+  $('previewInfo').textContent = `${afterCv.width}×${afterCv.height}`;
+}
+
+let adjRaf = 0;
+function scheduleAdjust() {
+  if (adjRaf) return;
+  adjRaf = requestAnimationFrame(() => { adjRaf = 0; paintAfter(); });
+}
+
+function updateEstimate() {
+  const el = $('estimate');
+  if (state.mode !== 'video' || !state.info || !state.perFrame) { el.textContent = ''; return; }
+  const frames = state.info.duration * state.info.fps;
+  // Codificar y decodificar añade algo de tiempo por fotograma.
+  const per = state.perFrame + 0.02 + (state.settings.interpolate ? 0.01 : 0);
+  el.textContent = `≈ ${state.perFrame.toFixed(2)} s por fotograma · tiempo estimado del vídeo completo: ${fmtTime(frames * per)}`;
+}
+
+// ---------- Procesar ----------
+let abortCtl = null, wakeLock = null;
+async function keepAwake(on) {
+  try {
+    if (on && 'wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
+    else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch { /* no disponible */ }
+}
+document.addEventListener('visibilitychange', () => { if (state.busy && document.visibilityState === 'visible') keepAwake(true); });
+
+function setBusy(on, title) {
+  state.busy = on;
+  $('editor').hidden = on;
+  $('progress').hidden = !on;
+  if (title) $('progTitle').textContent = title;
+  $('progBar').style.width = '0%';
+  $('progText').textContent = '';
+  keepAwake(on);
+}
+
+$('cancelBtn').onclick = () => abortCtl?.abort();
+$('testBtn').onclick = () => runVideo(true);
+$('runBtn').onclick = () => (state.mode === 'video' ? runVideo(false) : runImage());
+
+async function runVideo(test) {
+  if (!state.file) return;
+  showError(null);
+  abortCtl = new AbortController();
+  setBusy(true, test ? 'Probando 3 segundos…' : 'Mejorando vídeo…');
+  try {
+    if (state.settings.ai) await loadModel((s) => { $('progText').textContent = s; });
+    const opts = { ...state.settings };
+    if (test) { opts.start = state.time; opts.end = Math.min(state.info.duration, state.time + 3); }
+    const r = await processVideo(state.file, opts, (p) => {
+      $('progBar').style.width = (p.progress * 100).toFixed(1) + '%';
+      $('progText').textContent = `${Math.round(p.progress * 100)}% · fotograma ${p.frames}/${p.total} · ${p.fps.toFixed(2)} fps · quedan ${fmtTime(p.eta)}`;
+    }, abortCtl.signal);
+    showResult(r.blob, 'video', `${r.plan.outW}×${r.plan.outH} · ${(r.blob.size / 1e6).toFixed(1)} MB · ${fmtTime(r.seconds)}`
+      + (r.lostAudio ? ' · sin audio (no compatible)' : ''));
+  } catch (e) {
+    if (e.name !== 'AbortError') showError(e);
+    $('editor').hidden = false;
+  } finally {
+    setBusy(false);
+    $('editor').hidden = !$('result').hidden;
+  }
+}
+
+async function runImage() {
+  if (!state.src) return;
+  showError(null);
+  // Espera a que la vista previa (que ya es la imagen final) esté al día.
+  requestPreview();
+  while (previewRunning) await new Promise((r) => setTimeout(r, 100));
+  if (!state.base) return;
+  const isPng = /png$/i.test(state.file.type);
+  const blob = await canvasToBlob(afterCv, isPng ? 'image/png' : 'image/jpeg', 0.95);
+  showResult(blob, 'image', `${afterCv.width}×${afterCv.height} · ${(blob.size / 1e6).toFixed(1)} MB`);
+}
+
+function outName(kind) {
+  const base = (state.file?.name || 'archivo').replace(/\.[^.]+$/, '');
+  if (kind === 'video') return `${base}-mejorado.mp4`;
+  return `${base}-mejorado.${/png$/i.test(state.file.type) ? 'png' : 'jpg'}`;
+}
+
+let resultBlob = null;
+function showResult(blob, kind, info) {
+  if (state.resultUrl) URL.revokeObjectURL(state.resultUrl);
+  resultBlob = blob;
+  state.resultUrl = URL.createObjectURL(blob);
+  const media = $('resultMedia');
+  media.innerHTML = '';
+  const el = document.createElement(kind === 'video' ? 'video' : 'img');
+  el.src = state.resultUrl;
+  if (kind === 'video') { el.controls = true; el.playsInline = true; el.loop = true; }
+  media.appendChild(el);
+  $('resultInfo').textContent = info;
+  const a = $('downloadBtn');
+  a.href = state.resultUrl;
+  a.download = outName(kind);
+  $('result').hidden = false;
+  $('editor').hidden = true;
+  $('saveBtn').onclick = async () => {
+    const file = new File([resultBlob], a.download, { type: resultBlob.type });
+    if (navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') showError(e); }
+    } else {
+      a.click();
+    }
+  };
+}
+$('backBtn').onclick = () => { $('result').hidden = true; $('editor').hidden = false; };
+
+setMode('video');
+
+// ---------- Modo sin conexión ----------
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
