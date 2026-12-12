@@ -510,6 +510,10 @@ async function runJob(job, file) {
   const signal = abortCtl.signal;
   freePreview();
   setBusy(true, job.done ? 'Continuando donde lo dejaste…' : 'Mejorando vídeo…');
+  currentJob = job;
+  job.running = true;
+  job.bg = document.visibilityState === 'hidden';
+  await putJob(job).catch(() => {});
   $('progHint').textContent = 'Si sales de la app se pausa, y al volver continúa sola donde se quedó.';
   try {
     if (job.settings.ai) await loadModel((s) => { $('progText').textContent = s; });
@@ -547,6 +551,7 @@ async function runJob(job, file) {
     const keepAudio = job.settings.keepAudio !== false;
     const m = await mergeSegments(segs, starts, file, keepAudio, (f) => { $('progBar').style.width = (f * 100).toFixed(1) + '%'; });
     job.status = 'done';
+    job.running = false;
     job.info = `${job.size[0]}×${job.size[1]} · ${(m.blob.size / 1e6).toFixed(1)} MB · ${fmtTime((Date.now() - job.started) / 1000)}`
       + (!keepAudio ? ' · sin audio' : m.hasAudio ? '' : ' · sin audio (no compatible)');
     try {
@@ -562,6 +567,10 @@ async function runJob(job, file) {
     else showError(new Error('Se detuvo: ' + (e.message || e) + '. Tu progreso está guardado: cierra la app y vuelve a abrirla para continuar.'));
   } finally {
     jobRunning = false;
+    if (currentJob === job) {
+      currentJob = null;
+      if (job.status !== 'done' && !signal.aborted) { job.running = false; putJob(job).catch(() => {}); }
+    }
     $('progHint').textContent = 'Mantén la app abierta y la pantalla encendida hasta que termine.';
     setBusy(false);
     if (!$('result').hidden || !state.src) $('editor').hidden = true;
@@ -572,6 +581,13 @@ async function runJob(job, file) {
 
 // Al abrir la app: continuar un vídeo a medias o mostrar uno ya terminado.
 async function resumePending() {
+  // ?reset en la URL: borra cualquier trabajo pendiente (salida de emergencia).
+  if (new URLSearchParams(location.search).has('reset')) {
+    await clearJob();
+    try { localStorage.removeItem('realzar.settings'); } catch { /* */ }
+    history.replaceState(null, '', location.pathname);
+    return;
+  }
   const job = await getJob();
   if (!job) return;
   if (job.status === 'done') {
@@ -581,9 +597,32 @@ async function resumePending() {
   }
   const file = await getBlob(job.id + ':src').catch(() => null);
   if (!file) { await clearJob(); return; }
+  // Si la app se cerró estando abierta (no porque salieras), lo más probable es
+  // que se quedara sin memoria: NO se reanuda sola, para no entrar en un bucle.
+  // (Trabajos de versiones anteriores no tienen estos datos: se tratan igual.)
+  const crashed = job.running !== false && !job.bg;
+  if (crashed) {
+    const pct = Math.round((job.done / job.nSeg) * 100);
+    $('resumeText').textContent = `«${job.name}» se quedó al ${pct}%. La app se cerró mientras lo procesaba, `
+      + 'probablemente por falta de memoria. Puedes intentar continuar o descartarlo y probar con una resolución menor '
+      + '(p. ej. 1080p) o sin «Más fluidez».';
+    $('resumeCard').hidden = false;
+    $('pick').hidden = true;
+    $('resumeJobBtn').onclick = () => { $('resumeCard').hidden = true; prepareAlerts(); runJob(job, file); };
+    $('discardJobBtn').onclick = async () => { await clearJob(); $('resumeCard').hidden = true; resetFile(); };
+    return;
+  }
   $('pick').hidden = true;
   runJob(job, file);
 }
+
+// Saber si una interrupción fue por salir de la app (normal) o por un cierre.
+let currentJob = null;
+document.addEventListener('visibilitychange', () => {
+  if (!currentJob) return;
+  currentJob.bg = document.visibilityState === 'hidden';
+  putJob(currentJob).catch(() => {});
+});
 
 // ---------- Avisos al terminar ----------
 let audioCtx = null;

@@ -8,6 +8,7 @@ import { applyAdjust } from './filters.js';
 // el máximo seguro.
 export const MAX_CANVAS_PIXELS = 8_300_000;
 const VIDEO_MAX_LONG = 3840, VIDEO_MAX_SHORT = 2160;
+const VIDEO_AI_OUT_PIXELS = 1920 * 1080;
 
 export const SCALES = {
   none: { label: 'Igual', factor: 1 },
@@ -48,7 +49,11 @@ export function makePlan(sw, sh, { scale = 'x2', ai = true, denoise = 0.5, adjus
     else if (speed === 'balanced') aiLong = Math.min(srcLong, Math.max(Math.ceil(outLong / 2), Math.ceil(srcLong / 2)));
     else aiLong = Math.min(srcLong, Math.max(Math.ceil(outLong / 4), Math.ceil(srcLong / 2)));
     let s = aiLong / srcLong;
-    s = Math.min(s, Math.sqrt(MAX_CANVAS_PIXELS / (AI_SCALE * AI_SCALE * sw * sh)));
+    // En vídeo se procesan cientos de fotogramas seguidos: la salida de la IA se
+    // limita a ~2 MP (1080p) para no agotar la memoria del iPhone. Si se pide
+    // 4K, el resto del aumento se hace al redimensionar.
+    const aiOutMax = kind === 'video' ? VIDEO_AI_OUT_PIXELS : MAX_CANVAS_PIXELS;
+    s = Math.min(s, Math.sqrt(aiOutMax / (AI_SCALE * AI_SCALE * sw * sh)));
     aiW = Math.max(1, Math.round(sw * s));
     aiH = Math.max(1, Math.round(sh * s));
   }
