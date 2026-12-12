@@ -3,6 +3,7 @@
 import {
   Input, BlobSource, ALL_FORMATS, Output, Mp4OutputFormat, BufferTarget,
   Conversion, VideoSample, VideoSampleSink, QUALITY_HIGH, QUALITY_VERY_HIGH,
+  EncodedPacketSink, EncodedVideoPacketSource, EncodedAudioPacketSource,
 } from '../lib/mediabunny.min.mjs';
 import { makePlan, FrameProcessor, freeCanvas } from './pipeline.js';
 
@@ -145,6 +146,14 @@ export async function processVideo(file, settings, onProgress, signal) {
 
         if (!interpolate) return out;
 
+        // Fotograma "de referencia" (el último del tramo anterior): se usa para
+        // crear el intermedio, pero no se guarda.
+        if (ts < (settings.emitFrom || 0) - 1e-4) {
+          prevCtx.drawImage(out, 0, 0);
+          prevTs = ts;
+          return null;
+        }
+
         const res = [];
         if (prevTs !== null) {
           // Fotograma intermedio: fusión 50/50 del anterior y el actual.
@@ -185,4 +194,72 @@ export async function processVideo(file, settings, onProgress, signal) {
 
   const blob = new Blob([output.target.buffer], { type: 'video/mp4' });
   return { blob, plan, frames, lostAudio, keepAudio, seconds: (performance.now() - t0) / 1000 };
+}
+
+/**
+ * Une los tramos ya procesados (MP4 sin audio, cada uno empezando en 0) en un
+ * solo MP4 y añade el audio original copiado tal cual (sin recodificar).
+ * @param {Blob[]} segs
+ * @param {number[]} starts instante de inicio de cada tramo en el vídeo original
+ */
+export async function mergeSegments(segs, starts, originalFile, keepAudio, onProgress) {
+  const output = new Output({
+    format: new Mp4OutputFormat({ fastStart: 'in-memory' }),
+    target: new BufferTarget(),
+  });
+
+  const first = new Input({ source: new BlobSource(segs[0]), formats: ALL_FORMATS });
+  const firstTrack = await first.getPrimaryVideoTrack();
+  const vSrc = new EncodedVideoPacketSource(firstTrack.codec);
+  output.addVideoTrack(vSrc);
+
+  let aTrack = null, aSrc = null, orig = null;
+  if (keepAudio) {
+    orig = new Input({ source: new BlobSource(originalFile), formats: ALL_FORMATS });
+    aTrack = await orig.getPrimaryAudioTrack();
+    const okCodec = aTrack && output.format.getSupportedAudioCodecs().includes(aTrack.codec);
+    if (okCodec) {
+      aSrc = new EncodedAudioPacketSource(aTrack.codec);
+      output.addAudioTrack(aSrc);
+    } else {
+      aTrack = null;
+    }
+  }
+  await output.start();
+
+  // Vídeo: cada tramo se desplaza a su posición original.
+  // Solo se descartan paquetes que se solapan con el tramo anterior (dentro de
+  // un tramo el orden de decodificación puede no ser el de presentación).
+  let prevMax = -Infinity;
+  for (let i = 0; i < segs.length; i++) {
+    let segMax = prevMax;
+    const input = i === 0 ? first : new Input({ source: new BlobSource(segs[i]), formats: ALL_FORMATS });
+    const track = i === 0 ? firstTrack : await input.getPrimaryVideoTrack();
+    const meta = { decoderConfig: await track.getDecoderConfig() };
+    const sink = new EncodedPacketSink(track);
+    let firstPacket = true;
+    for await (const packet of sink.packets()) {
+      const ts = packet.timestamp + starts[i];
+      if (ts <= prevMax) continue;
+      segMax = Math.max(segMax, ts);
+      await vSrc.add(packet.clone({ timestamp: ts }), firstPacket ? meta : undefined);
+      firstPacket = false;
+    }
+    prevMax = segMax;
+    onProgress?.((i + 1) / (segs.length + (aTrack ? 1 : 0)));
+  }
+
+  if (aTrack) {
+    const meta = { decoderConfig: await aTrack.getDecoderConfig() };
+    const sink = new EncodedPacketSink(aTrack);
+    let firstPacket = true;
+    for await (const packet of sink.packets()) {
+      if (packet.timestamp < 0) continue;
+      await aSrc.add(packet, firstPacket ? meta : undefined);
+      firstPacket = false;
+    }
+  }
+  await output.finalize();
+  onProgress?.(1);
+  return { blob: new Blob([output.target.buffer], { type: 'video/mp4' }), hasAudio: !!aTrack };
 }

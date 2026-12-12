@@ -29,6 +29,13 @@ export function hasWebGPU() {
   return !FORCE_CPU && typeof navigator !== 'undefined' && !!navigator.gpu;
 }
 
+/** Descarta la sesión actual (se vuelve a crear en el siguiente uso). */
+export async function resetModel() {
+  const p = sessionPromise;
+  sessionPromise = null;
+  try { (await p)?.release?.(); } catch { /* ya no sirve */ }
+}
+
 async function supportsF16() {
   try {
     const adapter = await navigator.gpu.requestAdapter();

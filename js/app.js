@@ -1,8 +1,9 @@
-import { hasWebGPU, loadModel, backend } from './engine.js';
+import { hasWebGPU, loadModel, backend, resetModel } from './engine.js';
+import { getJob, putJob, getBlob, putBlob, deleteBlob, clearJob, persist } from './store.js';
 import { applyAdjust, DEFAULT_ADJUST } from './filters.js';
 import { makePlan, FrameProcessor, SCALES, freeCanvas } from './pipeline.js';
 import { loadImage, canvasToBlob } from './image.js';
-import { probeVideo, grabFrame, processVideo } from './video.js';
+import { probeVideo, grabFrame, processVideo, mergeSegments } from './video.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -353,6 +354,7 @@ async function runPreview() {
         }
         state.base = proc.out;
         state.baseKey = key;
+        if (state.mode === 'image' && performance.now() - t0 > 8000) notifyDone('Imagen lista ✨', 'Tu imagen ya está mejorada.');
       }
       paintAfter();
       updateEstimate();
@@ -411,11 +413,12 @@ function setBusy(on, title) {
 
 $('cancelBtn').onclick = () => abortCtl?.abort();
 $('testBtn').onclick = () => runVideo(true);
-$('runBtn').onclick = () => (state.mode === 'video' ? runVideo(false) : runImage());
+$('runBtn').onclick = () => (state.mode === 'video' ? startVideoJob() : runImage());
 
 async function runVideo(test) {
   if (!state.file) return;
   showError(null);
+  prepareAlerts();
   abortCtl = new AbortController();
   freePreview();
   setBusy(true, test ? 'Probando 3 segundos…' : 'Mejorando vídeo…');
@@ -439,6 +442,188 @@ async function runVideo(test) {
   }
 }
 
+// ---------- Vídeo por tramos (continúa al volver a la app) ----------
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const whenVisible = () => (document.visibilityState === 'visible' ? Promise.resolve() : new Promise((r) => {
+  const f = () => { if (document.visibilityState === 'visible') { document.removeEventListener('visibilitychange', f); r(); } };
+  document.addEventListener('visibilitychange', f);
+}));
+let jobRunning = false;
+
+async function startVideoJob() {
+  if (!state.file || !state.info) return;
+  showError(null);
+  prepareAlerts();
+  const info = state.info;
+  // Tramos de ~40 s de trabajo: si iOS cierra la app, como mucho se repite uno.
+  const per = (state.settings.ai ? Math.max(0.01, state.perFrame || 0.5) : 0.01) + 0.02;
+  const segFrames = Math.min(900, Math.max(30, Math.round(40 / per)));
+  let segDur = Math.min(info.duration, Math.max(1, segFrames / info.fps));
+  const forced = +new URLSearchParams(location.search).get('seg'); // diagnóstico
+  if (forced > 0) segDur = Math.min(info.duration, forced);
+  const job = {
+    id: Date.now().toString(36), name: state.file.name, settings: JSON.parse(JSON.stringify(state.settings)),
+    duration: info.duration, fps: info.fps, segDur, nSeg: Math.max(1, Math.ceil(info.duration / segDur - 1e-6)),
+    done: 0, status: 'running', started: Date.now(),
+  };
+  setBusy(true, 'Preparando…');
+  $('progText').textContent = 'Guardando una copia en el teléfono para poder continuar si sales de la app…';
+  try {
+    await clearJob();
+    await persist();
+    await putBlob(job.id + ':src', state.file);
+    await putJob(job);
+  } catch (e) {
+    console.warn('Sin espacio para guardar el progreso', e);
+    $('progText').textContent = 'No hay espacio para guardar el progreso: no salgas de la app hasta que termine.';
+    await wait(3000);
+    setBusy(false);
+    return runVideo(false);
+  }
+  runJob(job, state.file);
+}
+
+/** Límites del tramo i. Con "Más fluidez" cada tramo empieza un fotograma
+ * antes, para poder crear el fotograma intermedio de la unión. */
+function segRange(job, i) {
+  const realStart = i * job.segDur;
+  const end = Math.min(job.duration, (i + 1) * job.segDur);
+  if (!job.settings.interpolate || i === 0) return { start: realStart, end, emitFrom: 0 };
+  const start = Math.max(0, realStart - 1.5 / job.fps);
+  return { start, end, emitFrom: realStart - 0.5 / job.fps - start };
+}
+
+function showJobProgress(job, i, segFrac, t0, startDone) {
+  const frac = Math.min(1, (i + segFrac) / job.nSeg);
+  const doneNow = i - startDone + segFrac;
+  const el = (performance.now() - t0) / 1000;
+  const eta = doneNow > 0.02 ? (el / doneNow) * (job.nSeg - i - segFrac) : NaN;
+  $('progBar').style.width = (frac * 100).toFixed(1) + '%';
+  $('progText').textContent = `${Math.round(frac * 100)}% · parte ${i + 1} de ${job.nSeg}` + (isFinite(eta) ? ` · quedan ${fmtTime(eta)}` : '');
+}
+
+async function runJob(job, file) {
+  if (jobRunning) return;
+  jobRunning = true;
+  showError(null);
+  abortCtl = new AbortController();
+  const signal = abortCtl.signal;
+  freePreview();
+  setBusy(true, job.done ? 'Continuando donde lo dejaste…' : 'Mejorando vídeo…');
+  $('progHint').textContent = 'Si sales de la app se pausa, y al volver continúa sola donde se quedó.';
+  try {
+    if (job.settings.ai) await loadModel((s) => { $('progText').textContent = s; });
+    const t0 = performance.now(), startDone = job.done;
+    while (job.done < job.nSeg) {
+      const i = job.done;
+      const { start, end, emitFrom } = segRange(job, i);
+      for (let tries = 1; ; tries++) {
+        try {
+          await whenVisible();
+          const r = await processVideo(file, { ...job.settings, start, end, emitFrom, keepAudio: false },
+            (p) => showJobProgress(job, i, p.progress, t0, startDone), signal);
+          await putBlob(`${job.id}:seg${i}`, r.blob);
+          job.size = [r.plan.outW, r.plan.outH];
+          break;
+        } catch (e) {
+          if (signal.aborted) throw e;
+          console.warn(`Parte ${i + 1} falló (intento ${tries})`, e);
+          if (tries >= 3) throw e;
+          // Lo normal: iOS pausó la app y se perdió la GPU. Se rehace esta parte.
+          $('progText').textContent = 'Reanudando…';
+          await whenVisible();
+          await wait(800);
+          await resetModel();
+          if (job.settings.ai) await loadModel();
+        }
+      }
+      job.done++;
+      await putJob(job);
+    }
+
+    $('progTitle').textContent = 'Uniendo el vídeo…';
+    const segs = [], starts = [];
+    for (let i = 0; i < job.nSeg; i++) { segs.push(await getBlob(`${job.id}:seg${i}`)); starts.push(segRange(job, i).start); }
+    const keepAudio = job.settings.keepAudio !== false;
+    const m = await mergeSegments(segs, starts, file, keepAudio, (f) => { $('progBar').style.width = (f * 100).toFixed(1) + '%'; });
+    job.status = 'done';
+    job.info = `${job.size[0]}×${job.size[1]} · ${(m.blob.size / 1e6).toFixed(1)} MB · ${fmtTime((Date.now() - job.started) / 1000)}`
+      + (!keepAudio ? ' · sin audio' : m.hasAudio ? '' : ' · sin audio (no compatible)');
+    try {
+      await putBlob(job.id + ':result', m.blob);
+      for (let i = 0; i < job.nSeg; i++) await deleteBlob(`${job.id}:seg${i}`);
+      await deleteBlob(job.id + ':src');
+      await putJob(job);
+    } catch (e) { console.warn('No se pudo guardar el resultado', e); }
+    showResult(m.blob, 'video', job.info, job.name);
+    notifyDone('Vídeo listo ✨', `«${job.name}» ya está mejorado.`);
+  } catch (e) {
+    if (signal.aborted) await clearJob();
+    else showError(new Error('Se detuvo: ' + (e.message || e) + '. Tu progreso está guardado: cierra la app y vuelve a abrirla para continuar.'));
+  } finally {
+    jobRunning = false;
+    $('progHint').textContent = 'Mantén la app abierta y la pantalla encendida hasta que termine.';
+    setBusy(false);
+    if (!$('result').hidden || !state.src) $('editor').hidden = true;
+    if ($('result').hidden && !state.src) $('pick').hidden = false;
+    if (state.src) requestPreview();
+  }
+}
+
+// Al abrir la app: continuar un vídeo a medias o mostrar uno ya terminado.
+async function resumePending() {
+  const job = await getJob();
+  if (!job) return;
+  if (job.status === 'done') {
+    const b = await getBlob(job.id + ':result').catch(() => null);
+    if (b) showResult(b, 'video', job.info, job.name);
+    return;
+  }
+  const file = await getBlob(job.id + ':src').catch(() => null);
+  if (!file) { await clearJob(); return; }
+  $('pick').hidden = true;
+  runJob(job, file);
+}
+
+// ---------- Avisos al terminar ----------
+let audioCtx = null;
+function prepareAlerts() {
+  // Se llama al pulsar un botón: iOS solo permite sonido y permisos tras un toque.
+  try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch { /* sin sonido */ }
+  try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch { /* */ }
+}
+document.addEventListener('pointerdown', () => {
+  try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch { /* */ }
+}, { once: true });
+
+function chime() {
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  [[880, 0], [1320, 0.16]].forEach(([f, d]) => {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.frequency.value = f; o.type = 'sine';
+    g.gain.setValueAtTime(0.0001, t + d);
+    g.gain.exponentialRampToValueAtTime(0.25, t + d + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.45);
+    o.connect(g).connect(audioCtx.destination);
+    o.start(t + d); o.stop(t + d + 0.5);
+  });
+}
+
+function clearBadge() { try { navigator.clearAppBadge?.(); } catch { /* */ } }
+
+async function notifyDone(title, body) {
+  chime();
+  try { await navigator.setAppBadge?.(1); } catch { /* */ }
+  try {
+    if ('Notification' in window && Notification.permission === 'granted') {
+      const reg = await navigator.serviceWorker?.getRegistration();
+      if (reg) await reg.showNotification(title, { body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'realzar' });
+      else new Notification(title, { body, icon: 'icons/icon-192.png' });
+    }
+  } catch (e) { console.warn('Sin notificación', e); }
+}
+
 async function runImage() {
   if (!state.src) return;
   showError(null);
@@ -451,14 +636,14 @@ async function runImage() {
   showResult(blob, 'image', `${afterCv.width}×${afterCv.height} · ${(blob.size / 1e6).toFixed(1)} MB`);
 }
 
-function outName(kind) {
-  const base = (state.file?.name || 'archivo').replace(/\.[^.]+$/, '');
+function outName(kind, name) {
+  const base = (name || state.file?.name || 'archivo').replace(/\.[^.]+$/, '');
   if (kind === 'video') return `${base}-mejorado.mp4`;
-  return `${base}-mejorado.${/png$/i.test(state.file.type) ? 'png' : 'jpg'}`;
+  return `${base}-mejorado.${/png$/i.test(state.file?.type || '') ? 'png' : 'jpg'}`;
 }
 
 let resultBlob = null;
-function showResult(blob, kind, info) {
+function showResult(blob, kind, info, name) {
   if (state.resultUrl) URL.revokeObjectURL(state.resultUrl);
   resultBlob = blob;
   state.resultUrl = URL.createObjectURL(blob);
@@ -471,10 +656,12 @@ function showResult(blob, kind, info) {
   $('resultInfo').textContent = info;
   const a = $('downloadBtn');
   a.href = state.resultUrl;
-  a.download = outName(kind);
+  a.download = outName(kind, name);
+  $('pick').hidden = true;
   $('result').hidden = false;
   $('editor').hidden = true;
   $('saveBtn').onclick = async () => {
+    clearBadge();
     const file = new File([resultBlob], a.download, { type: resultBlob.type });
     if (navigator.canShare?.({ files: [file] })) {
       try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') showError(e); }
@@ -483,9 +670,14 @@ function showResult(blob, kind, info) {
     }
   };
 }
-$('backBtn').onclick = () => { $('result').hidden = true; $('editor').hidden = false; };
+$('backBtn').onclick = () => {
+  clearBadge();
+  $('result').hidden = true;
+  if (state.src) $('editor').hidden = false; else resetFile();
+};
 
 setMode('video');
+resumePending();
 
 // ---------- Modo sin conexión ----------
 if ('serviceWorker' in navigator && location.protocol === 'https:') {

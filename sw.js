@@ -1,9 +1,9 @@
 // Guarda la app, las librerías y el modelo para que funcione sin conexión.
 // Cambia VERSION al publicar cambios para que el iPhone descargue la nueva versión.
-const VERSION = 'realzar-v6';
+const VERSION = 'realzar-v7';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
-  'js/app.js', 'js/engine.js', 'js/filters.js', 'js/pipeline.js', 'js/image.js', 'js/video.js',
+  'js/app.js', 'js/engine.js', 'js/filters.js', 'js/pipeline.js', 'js/image.js', 'js/video.js', 'js/store.js',
   'icons/icon-192.png', 'icons/apple-touch-icon.png',
 ];
 // Archivos grandes: se guardan la primera vez que se usan.
@@ -49,5 +49,15 @@ self.addEventListener('fetch', (e) => {
     } catch {
       return (await cache.match(e.request)) || (await cache.match('index.html'));
     }
+  })());
+});
+
+// Al tocar el aviso de "listo", abrir la app.
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil((async () => {
+    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (all.length) return all[0].focus();
+    return self.clients.openWindow('./');
   })());
 });
