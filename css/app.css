@@ -36,10 +36,10 @@ main { max-width: 640px; margin: 0 auto; padding: 0 16px 32px; }
   display: flex; align-items: center; justify-content: space-between;
   max-width: 640px; margin: 0 auto; padding: 14px 16px 10px;
 }
-h1 { font-size: 26px; margin: 0; letter-spacing: -0.02em;
+h1 { font-size: clamp(19px, 5.6vw, 26px); margin: 0; letter-spacing: -0.02em; line-height: 1.15;
   background: linear-gradient(90deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
 h2 { font-size: 17px; margin: 0 0 4px; }
-.badge { font-size: 12px; padding: 4px 10px; border-radius: 99px; background: var(--card-2); color: var(--muted); }
+.badge { flex: none; margin-left: 10px; font-size: 12px; padding: 4px 10px; border-radius: 99px; background: var(--card-2); color: var(--muted); }
 .badge.gpu { color: var(--ok); }
 .badge.cpu { color: #f0b44c; }
 .muted { color: var(--muted); }

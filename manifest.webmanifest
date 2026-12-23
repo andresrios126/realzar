@@ -1,6 +1,6 @@
 {
-  "name": "Realzar – mejora de vídeo e imagen",
-  "short_name": "Realzar",
+  "name": "Apps personales de Andrés",
+  "short_name": "Apps Andrés",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
