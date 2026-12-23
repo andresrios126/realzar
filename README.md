@@ -1,6 +1,21 @@
-# Realzar
+# Apps personales de Andrés
 
-App personal para **mejorar vídeos e imágenes de mala calidad** directamente en el iPhone.
+Colección de apps personales para el iPhone, instalables como una sola app.
+La pantalla de inicio (`index.html`) lista las apps; cada una vive en su carpeta.
+
+| App | Carpeta |
+|---|---|
+| Mejorar fotos y vídeos | `mejorar/` |
+
+**Añadir una app nueva:** crear su carpeta con su `index.html` (puede usar `css/`, `js/` y `lib/`
+compartidos), añadir su tarjeta en `index.html`, su carpeta en `.github/workflows/pages.yml`
+y sus archivos en `sw.js`.
+
+---
+
+## Mejorar fotos y vídeos
+
+App para **mejorar vídeos e imágenes de mala calidad** directamente en el iPhone.
 Todo el procesamiento ocurre en el dispositivo: los archivos **no se suben a ningún servidor**.
 
 ## Qué hace
@@ -35,7 +50,9 @@ abre el menú de iOS para guardarlos en Fotos o Archivos.
 ## Estructura
 
 ```
-index.html, css/, js/        Interfaz (sin paso de compilación)
+index.html, js/home.js       Inicio: lista de apps
+mejorar/index.html           App de mejorar fotos y vídeos
+css/, js/                    Interfaz (sin paso de compilación)
 js/engine.js                 IA con ONNX Runtime Web (WebGPU → WASM)
 js/pipeline.js               IA + tamaño final + ajustes de color
 js/video.js                  Decodificar / codificar vídeo con Mediabunny (WebCodecs)
