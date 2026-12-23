@@ -145,4 +145,22 @@ input[type="range"] { width: 100%; accent-color: var(--accent); height: 28px; }
 .result-media { margin: 10px 0; }
 .result-media video, .result-media img { width: 100%; border-radius: 12px; background: #000; display: block; }
 .error { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); padding: 12px; border-radius: 12px; }
+/* Test de TDAH */
+.q-progress { height: 6px; background: var(--card-2); border-radius: 99px; overflow: hidden; margin: 6px 0 8px; }
+.q-progress > div { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .25s; }
+.q-count { margin: 0 0 4px; }
+.q-text { font-size: 19px; line-height: 1.4; margin: 4px 0 16px; font-weight: 500; }
+.q-opts { display: grid; gap: 10px; }
+.q-opt { background: var(--card-2); text-align: left; justify-content: flex-start; padding: 15px 16px; font-size: 17px; font-weight: 500; }
+.q-opt[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.score-row { display: grid; grid-template-columns: 1fr 1.3fr auto; gap: 10px; align-items: center; margin-top: 10px; font-size: 14px; }
+.score-bar { position: relative; height: 10px; background: var(--card-2); border-radius: 99px; }
+.score-bar > div { height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+.score-bar > i { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); opacity: .6; }
+.plan-title { margin: 22px 0 0; font-size: 20px; }
+ul.plan { margin: 8px 0 0; padding-left: 20px; }
+ul.plan li { font-size: 14px; margin: 8px 0; line-height: 1.45; }
+.hist-row { display: flex; width: 100%; gap: 10px; align-items: center; background: var(--card-2); margin-top: 8px; font-weight: 500; font-size: 14px; justify-content: flex-start; text-align: left; }
+.dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.app-tile .emoji { width: 56px; height: 56px; border-radius: 13px; flex: none; display: flex; align-items: center; justify-content: center; font-size: 30px; background: linear-gradient(135deg, #37c2a2, #3d7bf5); }
 [hidden] { display: none !important; }

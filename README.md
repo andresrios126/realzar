@@ -6,6 +6,7 @@ La pantalla de inicio (`index.html`) lista las apps; cada una vive en su carpeta
 | App | Carpeta |
 |---|---|
 | Mejorar fotos y vídeos | `mejorar/` |
+| Test de TDAH (cribado orientativo, no diagnóstico) | `tdah/` |
 
 **Añadir una app nueva:** crear su carpeta con su `index.html` (puede usar `css/`, `js/` y `lib/`
 compartidos), añadir su tarjeta en `index.html`, su carpeta en `.github/workflows/pages.yml`
