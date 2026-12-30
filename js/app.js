@@ -560,7 +560,7 @@ async function runJob(job, file) {
       await deleteBlob(job.id + ':src');
       await putJob(job);
     } catch (e) { console.warn('No se pudo guardar el resultado', e); }
-    showResult(m.blob, 'video', job.info, job.name);
+    showResult(m.blob, 'video', job.info, job.name, true);
     notifyDone('Vídeo listo ✨', `«${job.name}» ya está mejorado.`);
   } catch (e) {
     if (signal.aborted) await clearJob();
@@ -592,7 +592,8 @@ async function resumePending() {
   if (!job) return;
   if (job.status === 'done') {
     const b = await getBlob(job.id + ':result').catch(() => null);
-    if (b) showResult(b, 'video', job.info, job.name);
+    if (b) showResult(b, 'video', job.info, job.name, true);
+    else await clearJob();
     return;
   }
   const file = await getBlob(job.id + ':src').catch(() => null);
@@ -682,7 +683,18 @@ function outName(kind, name) {
 }
 
 let resultBlob = null;
-function showResult(blob, kind, info, name) {
+// El resultado de un vídeo se guarda en el teléfono por si la app se cierra
+// antes de guardarlo. Una vez guardado (o al salir de esta pantalla) se borra,
+// para que no vuelva a aparecer al entrar.
+let resultPersisted = false;
+async function forgetResult() {
+  if (!resultPersisted) return;
+  resultPersisted = false;
+  await clearJob();
+}
+
+function showResult(blob, kind, info, name, persisted = false) {
+  resultPersisted = persisted;
   if (state.resultUrl) URL.revokeObjectURL(state.resultUrl);
   resultBlob = blob;
   state.resultUrl = URL.createObjectURL(blob);
@@ -703,14 +715,23 @@ function showResult(blob, kind, info, name) {
     clearBadge();
     const file = new File([resultBlob], a.download, { type: resultBlob.type });
     if (navigator.canShare?.({ files: [file] })) {
-      try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') showError(e); }
+      try {
+        await navigator.share({ files: [file] });
+        forgetResult(); // guardado o compartido: ya no hace falta conservarlo
+        $('savedNote').hidden = false;
+      } catch (e) { if (e.name !== 'AbortError') showError(e); }
     } else {
       a.click();
+      await forgetResult();
+      $('savedNote').hidden = false;
     }
   };
+  a.onclick = () => { forgetResult().then(() => { $('savedNote').hidden = false; }); };
+  $('savedNote').hidden = true;
 }
-$('backBtn').onclick = () => {
+$('backBtn').onclick = async () => {
   clearBadge();
+  await forgetResult();
   $('result').hidden = true;
   if (state.src) $('editor').hidden = false; else resetFile();
 };
